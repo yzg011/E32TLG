@@ -1,5 +1,4 @@
-
-  /* ============================================================================
+/* ============================================================================
    E32TLG 中文版 v2‑HTTPClient 长轮询版 + 标题栏时分显示
    ESP32 + SH1106 128x64 (I2C) + 旋转编码器 + Telegram 家庭留言机
    ✔ 完全移除 UniversalTelegramBot，使用 HTTPClient 实现 getUpdates 长轮询
@@ -7,6 +6,7 @@
    ✔ 保留全部原有UI、按键、WiFiManager配置、NVS存储、蜂鸣器
    ✔ 新增：标题栏 HH:MM 网络时间，放在标题文字和右上角图标中间
    ✔ 新增：巴法云 TCP 创客云 OTA —— 主题收到消息 "update" 才开始下载固件升级
+   ✔ 修复：/change 选中无 Chat ID 联系人后，发送不再反复报错；切换后界面即时刷新
    依赖库
      U8g2 >= 2.35 / WiFiManager >= 2.0.17 / ArduinoJson >= 6
      HTTPUpdate（ESP32 Arduino Core 内置，无需额外安装）
@@ -54,9 +54,6 @@
 
 int seciliKisiIndex = -1;
 
-
-
-
 WiFiClientSecure client;
 int64_t tg_last_update_id = 0;
 volatile bool tgReInit = false;
@@ -93,8 +90,6 @@ WiFiManagerParameter *pIsim[KISI_SAYISI];
 String bemfaUID    = "fbc165f9c85a5627988216c6a535955a";   // 巴法云私钥（控制台首页复制）
 String bemfaTopic  = "esp32OTA";   // 订阅主题，例如 light002
 String bemfaUrl    = "http://bin.bemfa.com/b/22708/3BcZmJjMTY1ZjljODVhNTYyNzk4ODIxNmM2YTUzNTk1NWE=esp32OTA.bin";   // OTA 固件链接（bin.bemfa.com）
-
-
 
 volatile bool otaPending = false;   // 后台收到 update 后置位，主循环执行升级
 
@@ -156,6 +151,9 @@ volatile bool bildirimVar = false;
 volatile unsigned long bildirimZamani = 0;
 unsigned long sonEncAksiyon = 0;
 unsigned long sonConfirmZamani = 0;
+
+// TG /change 切换联系人后，通知主循环立即刷新界面
+volatile bool uiNeedRefresh = false;
 
 /* ---------------------------------------------------------------------------
    线程间队列（UI <-> Telegram 任务）
@@ -237,9 +235,21 @@ void kaydetParametreler() {
    ========================================================================= */
 
 void sendTgAck(String chatId, String msg) {
+  Serial.print("[TG] sendTgAck chatId=");
+  Serial.println(chatId);
+
+  WiFiClientSecure ackClient;
+  ackClient.setInsecure();
+  ackClient.setTimeout(10000);
+
   HTTPClient ackHttp;
   String ackUrl = "https://tg.z2m.store/bot" + botToken + "/sendMessage";
-  ackHttp.begin(ackUrl);
+
+  if (!ackHttp.begin(ackClient, ackUrl)) {
+    Serial.println("[TG] begin 失败");
+    return;
+  }
+
   ackHttp.addHeader("Content-Type", "application/json");
 
   DynamicJsonDocument ackDoc(512);
@@ -248,12 +258,15 @@ void sendTgAck(String chatId, String msg) {
   String ackBuf;
   serializeJson(ackDoc, ackBuf);
 
-  ackHttp.POST(ackBuf);
+  Serial.print("[TG] body=");
+  Serial.println(ackBuf);
+
+  int code = ackHttp.POST(ackBuf);
+  Serial.print("[TG] code=");
+  Serial.println(code);
+  Serial.println(ackHttp.getString());
   ackHttp.end();
 }
-
-
-
 
 
 int chatIDdenKisiIndex(String chatID, String fromID) {
@@ -367,35 +380,47 @@ void tgGorevi(void *param) {
             String fromIdStr = msg["from"]["id"].as<String>();
             String textRaw = msg["text"].as<String>();
 
-          // /start 判断
-          if (textRaw == "/start") {
-           if(telegramBagli){
-           sendTgAck(chatIdStr, "✅ 设备在线");
-          }
-          continue;
-          }
-
+            // /start 判断
+            if (textRaw == "/start") {
+              if(telegramBagli){
+                sendTgAck(chatIdStr, "✅ 设备在线");
+              }
+              continue;
+            }
 
 if (textRaw == "/check") {
-  sendTgAck(chatIdStr, "👤 当前选中联系人序号：" + String(seciliKisiIndex));
+  Serial.println("[TG] 进入 /check");
+  sendTgAck(chatIdStr, "👤 当前选中：" + kisiIsimleri[seciliKisi]);
   continue;
 }
+
 if (textRaw == "/change") {
   int foundIdx = chatIDdenKisiIndex(chatIdStr, fromIdStr);
-  if(foundIdx >= 0)
-  {
+  if (foundIdx >= 0) {
     seciliKisiIndex = foundIdx;
-    // ✅ 【可选：同步屏幕联系人！打开下面这行注释，TG切换后屏幕一起变】
-    seciliKisi = seciliKisiIndex;
-    sendTgAck(chatIdStr, "✅ 已选中你，当前序号：" + String(seciliKisiIndex));
-  }
-  else
-  {
+    seciliKisi = foundIdx;
+    aktifChatID = chatIDleri[foundIdx];
+
+    // 直接进入该联系人聊天界面
+    kisiSecildi = true;
+    mod = 0;
+    mesaj = "";
+    harfIndex = 0;
+
+    kaymaOffset0 = 0;
+    kaymaOffset1 = 0;
+    uiNeedRefresh = true;
+
+    String ack = "✅ 已切换到：" + kisiIsimleri[foundIdx];
+    if (aktifChatID.length() == 0) {
+      ack += "\n⚠️ 该联系人未配置 Chat ID，无法发送消息";
+    }
+    sendTgAck(chatIdStr, ack);
+  } else {
     sendTgAck(chatIdStr, "❌ 你不在联系人列表中");
   }
   continue;
 }
-
 
 
 
@@ -428,9 +453,6 @@ if (textRaw == "/change") {
     vTaskDelay(pdMS_TO_TICKS(50));
   }
 }
-
-
-
 
 /* =========================================================================
    三、显示辅助
@@ -679,13 +701,16 @@ void mesajEkle(String mesajMetni, String tip, int kisiIndex) {
 
 void mesajGonder(String m) {
   if (m.length() == 0) return;
+  // 每次发送前重新同步当前联系人 Chat ID，避免 TG /change 后变量不同步
+  aktifChatID = chatIDleri[seciliKisi];
+
   if (!tgHazir || botToken.length() < 20) {
     ekranMesaj("机器人未就绪", "长按返回键重新配置");
     delay(900);
     ekraniGuncelle();
     return;
   }
-  if (aktifChatID.length() == 0) {
+  if (chatIDleri[seciliKisi].length() == 0) {
     ekranMesaj("该联系人无 Chat ID", "长按返回键配置");
     delay(900);
     ekraniGuncelle();
@@ -927,8 +952,6 @@ void wifiBaslat() {
   pToken = new WiFiManagerParameter("token", "机器人 Token (Bot Token)", botToken.c_str(), 100);
   wm.addParameter(pToken);
 
-
-
   for (int i = 0; i < KISI_SAYISI; i++) {
     pChat[i] = new WiFiManagerParameter(PARAM_ID_CHAT[i], PARAM_LBL_CHAT[i],
                                         chatIDleri[i].c_str(), 40);
@@ -1023,8 +1046,17 @@ void loop() {
 
   kuyruguIsle();
 
-  /* ---------------- 每分钟刷新一次时间显示（必须放在 !kisiSecildi 的 return 之前，
-     否则选人界面走到 return 直接跳过，定时器永远跑不到） ---------------- */
+  // Telegram /change 切换联系人后，立即刷新屏幕
+  if (uiNeedRefresh) {
+    uiNeedRefresh = false;
+    if (kisiSecildi) {
+      ekraniGuncelle();
+    } else {
+      kisiSecimEkrani();
+    }
+  }
+
+  /* ---------------- 每分钟刷新一次时间显示 ---------------- */
   if (millis() - sonSaatCizim >= 60000) {
     if (getLocalTime(&timeinfo)) {
       sonSaatCizim = millis();
@@ -1159,7 +1191,6 @@ void loop() {
       ekraniGuncelle();
     }
   }
-
 
   /* ---------------- 长文本滚动 ---------------- */
   if (mod == 0 && millis() - sonKaymaZamani > KAYMA_ARALIK) {
