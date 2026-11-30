@@ -36,6 +36,17 @@
 #define BTN_CONFIRM   4
 #define BUZZER       23
 
+
+/* ---------------------------------------------------------------------------
+  升级版本
+   --------------------------------------------------------------------------- */
+
+
+#define FIRMWARE_VER "V1.0.4"   // 每次OTA升级改这里！
+#define FIRMWARE_TARGET_VER "V1.0.5" // OTA将要升级到的版本
+
+
+
 /* ---------------------------------------------------------------------------
    基本参数
    --------------------------------------------------------------------------- */
@@ -394,6 +405,14 @@ if (textRaw == "/check") {
   continue;
 }
 
+if (textRaw == "/ver") {
+  Serial.println("[TG] 进入 /Ver");
+  sendTgAck(chatIdStr, "📦 当前版本：" + String(FIRMWARE_VER));
+  continue;
+}
+
+
+
 if (textRaw == "/change") {
   int foundIdx = chatIDdenKisiIndex(chatIdStr, fromIdStr);
   if (foundIdx >= 0) {
@@ -424,7 +443,7 @@ if (textRaw == "/change") {
 
 
 
-            if(textRaw.length()>180) textRaw = textRaw.substring(0,180);
+            if(textRaw.length()>280) textRaw = textRaw.substring(0,280);
 
             int idx = chatIDdenKisiIndex(chatIdStr, fromIdStr);
             if(idx < 0) continue;
@@ -686,7 +705,7 @@ void mesajEkle(String mesajMetni, String tip, int kisiIndex) {
   mesajMetni.replace("\r", " ");
   mesajMetni.replace("\n", " ");
   mesajMetni.replace("\t", " ");
-  if (mesajMetni.length() > 200) mesajMetni = mesajMetni.substring(0, 200);
+  if (mesajMetni.length() > 300) mesajMetni = mesajMetni.substring(0, 300);
   for (int i = 3; i > 0; i--) {
     mesajGecmisi[kisiIndex][i] = mesajGecmisi[kisiIndex][i - 1];
     mesajTipleri[kisiIndex][i] = mesajTipleri[kisiIndex][i - 1];
@@ -854,9 +873,9 @@ void runOTA() {
     ekraniGuncelle();
     return;
   }
-  ekranMesaj("收到升级指令", "正在下载固件...");
+  ekranMesaj("收到升级指令", "正在下载固件 " + String(FIRMWARE_TARGET_VER));
   bipBaslat(1);
-  Serial.println("[OTA] 开始下载: " + bemfaUrl);
+  Serial.println("[OTA] 开始下载: " + bemfaUrl + " 目标版本:" + FIRMWARE_TARGET_VER);
 
   WiFiClient uc;
   t_httpUpdate_return ret = httpUpdate.update(uc, bemfaUrl.c_str());
